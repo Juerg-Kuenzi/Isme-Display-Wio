@@ -7,16 +7,16 @@ Firmware für das Seeed Wio Terminal als fest eingebaute Anzeige an Bord der Ism
 - **Seite Ankerkette:** Kettenlänge, Richtung (Auf oder Ab) und Speisung vom [ChainCounter](https://github.com/Juerg-Kuenzi/ChainCounter). Kommt 3 s lang kein gültiger Satz, wird die Länge abgeblendet und unten erscheint eine Warnung.
 - **Seite Abgastemperatur** (bis 1.9.0 „NMEA2000“): Abgastemperatur von der YDWG-02 (PGN 130316, ersatzweise 130312, Quelle 14) groß in der Schrift der Kettenlänge, dazu der Alarmwert. Die Uhrzeit hat seit Firmware 1.9.0 eine eigene Seite. 7-Segment-Schrift ist der Uhr vorbehalten, damit Temperatur und Zeit beim flüchtigen Hinschauen nicht verwechselt werden. Kommt 6 s lang keine Temperatur, wird der Wert abgeblendet und unten erscheint eine Warnung.
 - **Seite Uhrzeit:** die Ortszeit groß in 7-Segment-Schrift (96 Pixel hoch) für die Nachtfahrt. Die Abgastemperatur wird im Hintergrund weiter überwacht: Bei einem Abgasalarm springt die Anzeige zur Seite NMEA2000 und nach dem Alarm wieder zurück zur Uhr, sofern man inzwischen nicht selbst geblättert hat. Warnungen (keine Abgastemperatur, keine Zeit vom GPS) erscheinen unten im Warnbalken, ohne die Seite zu wechseln.
-- **Motorsignal (ab 2.0.0, optional):** Ein nasser Auspuff heizt sich nach dem Abstellen auf die Motorraumtemperatur auf (~64 °C) und würde den Abgasalarm auslösen. Mit dem Signal „Motor läuft“ von einem Digitaleingang des Cerbo GX gilt: *Motor aus* – kein Abgasalarm; *nach dem Start* – 10 Minuten Schonfrist, Alarm nur, wenn die Temperatur mehr als 2 °C über den Wert beim Start steigt (ein Warmstart fällt von ~64 °C, ein Impellerausfall steigt); *danach* – Überwachung wie gewohnt. Ist das Motorsignal ausgeschaltet, fehlt die Verbindung zum Cerbo oder meldet er nichts, überwacht das Display wie ohne Motorsignal. Einrichtung siehe unten.
+- **Motorsignal (ab 2.0.0, optional):** Ein nasser Auspuff heizt sich nach dem Abstellen auf die Motorraumtemperatur auf (~64 °C) und würde den Abgasalarm auslösen. Mit dem Signal „Motor läuft“ von einem Digitaleingang des Cerbo GX (ab 2.1.0 vom [Tracker](https://github.com/Juerg-Kuenzi/Isme-Tracker) verteilt) gilt: *Motor aus* – kein Abgasalarm; *nach dem Start* – 10 Minuten Schonfrist, Alarm nur, wenn die Temperatur mehr als 2 °C über den Wert beim Start steigt (ein Warmstart fällt von ~64 °C, ein Impellerausfall steigt); *danach* – Überwachung wie gewohnt. Ist das Motorsignal ausgeschaltet, kommt vom Tracker 6 s lang nichts oder meldet er, dass er den Cerbo nicht erreicht, überwacht das Display wie ohne Motorsignal. Einrichtung siehe unten.
 - **Ortszeit:** UTC aus PGN 126992 „System Time“ vom GPS, plus die eingestellte Zeitzone (UTC−12 bis UTC+14, ganze Stunden, Standard UTC+0). Zwischen zwei Meldungen läuft die Uhr mit der internen Zeit weiter.
 - **Abgasalarm:** Über dem Alarmwert (Standard 50 °C) erscheint ein Alarmbalken auf jeder Seite, und der Summer gibt alle 2 s vier kurze Töne auf der eingestellten Tonhöhe. Die mittlere Taste schaltet den Ton bis zum nächsten Alarm aus (bis Firmware 1.5.1 die rechte Taste). Der Alarm endet 1 °C unter dem Alarmwert.
 - **Ton testen:** Ein Piezo-Summer ist bei seiner Resonanzfrequenz am lautesten. Unter *Einstellungen > Ton testen* spielt der Alarmton, und mit dem Joystick auf/ab lässt sich die Tonhöhe in Schritten von 100 Hz zwischen 500 und 5000 Hz verstellen (Standard 2700 Hz). Drücken speichert die lauteste Einstellung.
-- **Einstellungen:** Nachthelligkeit, Helligkeit folgt, Zähler nullen, Länge setzen, Port ChainCounter, Entprellzeit, Umrechnungsfaktor, Restart, Port NMEA2000, Alarmwert Abgas, Ton testen, Zeitzone, Informationen. Die Liste scrollt mit der Auswahl. Factory Reset ist bewusst nicht enthalten.
+- **Einstellungen:** Nachthelligkeit, Helligkeit folgt, Zähler nullen, Länge setzen, Port ChainCounter, Entprellzeit, Umrechnungsfaktor, Restart, Port NMEA2000, Port Tracker, Alarmwert Abgas, Ton testen, Zeitzone, Informationen. Die Liste scrollt mit der Auswahl. Factory Reset ist bewusst nicht enthalten.
 - **Tag/Nacht:** Die rechte Taste schaltet direkt um. Tag: helle Farben, volle Helligkeit. Nacht: rote Anzeige auf Schwarz, damit die Nachtsicht erhalten bleibt, und die Hintergrundbeleuchtung gedimmt auf die eingestellte Nachtstufe.
 - **Nachthelligkeit:** Unter *Einstellungen > Nachthelligkeit* lässt sich die Nachtstufe mit dem Joystick auf/ab in 10 Stufen einstellen (Standard 4). Die gewählte Stufe wird sofort mit der Nachtdarstellung vorgeführt, Drücken speichert sie. Taste links verlässt die Seite ohne zu speichern. Die Stufen entsprechen 1, 2, 3, 5, 8, 13, 22, 36, 60 und 100 % Helligkeit, weil das Auge kleine Helligkeiten feiner unterscheidet.
 - **Helligkeit folgt der Brücke:** Nachts übernimmt das Display die Helligkeitsstufe einer Raymarine-Displaygruppe (Standard *Helm 1*), sobald sie an einem Instrument dieser Gruppe verstellt wird: Stufe n am Instrument = Nachtstufe n am Display. Tagsüber bleibt das Display voll hell. Die Instrumente senden nur bei einer Änderung; bis dahin und nach dem Einschalten gilt die eigene Nachtstufe. Wer die eigene Nachtstufe speichert, überschreibt die gemeldete Stufe bis zur nächsten Meldung. Die Gruppe wird unter *Einstellungen > Helligkeit folgt* gewählt (Aus, Helm 1, Helm 2, Cockpit, Flybridge, Mast, Gruppe 1–5); dort steht auch die zuletzt gemeldete Stufe.
 
-Ports, Alarmwert, Tonhöhe, Zeitzone, Tag/Nacht, Nachtstufe, Displaygruppe und die WLAN-Zugangsdaten werden im Flash gespeichert und überleben einen Neustart und ab Firmware 1.5.0 auch ein Update per UF2. Standardwerte: ChainCounter 1458, NMEA2000 1457, Alarm 50 °C (`config.h`).
+Ports, Alarmwert, Tonhöhe, Zeitzone, Tag/Nacht, Nachtstufe, Displaygruppe und die WLAN-Zugangsdaten werden im Flash gespeichert und überleben einen Neustart und ab Firmware 1.5.0 auch ein Update per UF2. Standardwerte: ChainCounter 1458, NMEA2000 1457, Tracker 1459, Alarm 50 °C (`config.h`).
 
 ## Bedienung
 
@@ -89,11 +89,10 @@ status
 | `status` | Firmware, SSID, ob ein Passwort gesetzt ist (es wird nie angezeigt), WLAN-Verbindung, Tag/Nacht mit Nachtstufe, Displaygruppe mit zuletzt gemeldeter Stufe, Ports |
 | `ssid=<name>` | SSID setzen (1–32 Zeichen), speichern, neu verbinden. Meldet sofort „wird gespeichert …“, dann „gespeichert“ und „Verbinde neu …“, danach „WLAN verbunden, IP …“ oder nach 30 s einen Hinweis, falls keine Verbindung zustande kommt |
 | `pass=<pw>` | Passwort setzen (leer = offenes Netz, sonst 8–64 Zeichen), speichern, neu verbinden, Meldungen wie bei `ssid=` |
-| `cerbo=<ip>` | Adresse des Cerbo GX für das Motorsignal |
-| `motor=<n>` | Motorsignal: `0` aus, sonst Geräte-ID (Modbus Unit-ID) des Digitaleingangs |
-| `tcptest=<ip>[:port]` | Fehlersuche: TCP-Verbindung testen (Standard Port 502) |
+| `motor=ein` / `motor=aus` | Motorsignal vom Tracker benutzen (auch `1`/`0`) |
+| `gwport=<n>` | Port, auf dem der Tracker den Motorstatus sendet (Standard 1459) |
 | `udp=aus` / `udp=ein` | Fehlersuche: UDP-Empfang anhalten, nur bis zum Neustart |
-| `log=ein` / `log=aus` | Protokoll für die Fehlersuche: jede Sekunde ein Lebenszeichen, jeder Schritt der Cerbo-Verbindung mit Dauer, Tasten, langsame Abschnitte der Hauptschleife. Nur bis zum nächsten Neustart. |
+| `log=ein` / `log=aus` | Protokoll für die Fehlersuche: jede Sekunde ein Lebenszeichen, mit dem Zustand des Motorsignals, Tasten, langsame Abschnitte der Hauptschleife. Nur bis zum nächsten Neustart. |
 | `help` | Befehlsliste |
 
 Hinweise zum Terminalprogramm:
@@ -119,8 +118,7 @@ firmware/IsmeDisplay/
   app.cpp              Anzeige, Tasten, WLAN/UDP, Summer, Einstellungen im Flash
   core.h, core.cpp     Kernlogik ohne Arduino: NMEA, YDWG-02-RAW, Temperatur-PGNs,
                        Raymarine-Helligkeit, Duplikatfilter, Abgasalarm, Datenausfall,
-                       Formatierung, Konsole, Motorsignal (EngineGate), Seiten
-  cerbo.h, cerbo.cpp   Motorsignal vom Cerbo GX über Modbus TCP
+                       Formatierung, Konsole, Motorsignal (EngineSignal, EngineGate), Seiten
   config.h             Version, Standardwerte, Zeiten
   secrets.h.example    optionale Startwerte für die WLAN-Zugangsdaten
 tests/host/            PC-Tests der Kernlogik (g++), mit denselben Testdaten wie die App
@@ -131,28 +129,31 @@ tools/log_n2k_raw.py   Aufnahme der YDWG-02-RAW-Daten mit Markierungen (PC, Pyth
 make -C tests/host
 ```
 
-## Motorsignal vom Cerbo GX
+## Motorsignal vom Tracker (ab 2.1.0)
 
-Das Display liest den Zustand eines Digitaleingangs des Cerbo GX über **Modbus TCP** im lokalen Netz: Port 502, Register 3422 (`/State` von `com.victronenergy.digitalinput`), Unit-ID = Geräte-ID des Eingangs. Jede Sekunde eine Abfrage über eine offen gehaltene Verbindung.
+Den Cerbo GX fragt nur noch der [Ismé Tracker](https://github.com/Juerg-Kuenzi/Isme-Tracker) ab (Modbus TCP, Digitaleingang „Motor“). Er verteilt den Zustand als NMEA-2000-Meldung **PGN 127501** *Binary Switch Bank Status* im YD-RAW-Format per UDP-Broadcast auf **Port 1459**: sofort bei jeder Änderung, sonst alle 2 s. Das Display liest Bank 0, Kanal 1:
 
-Warum nicht MQTT: Mit den Sicherheitsprofilen *Secured* und *Weak* verlangt der Cerbo für MQTT TLS. Der TLS-Client des WLAN-Chips im Wio (RTL8720DN) scheitert am Handshake mit dem Cerbo (Abbruch durch den Cerbo, Windows handelt ECDHE/X25519 mit AES-256-GCM aus). Unverschlüsseltes MQTT gibt es nur im Profil *Unsecured*, dann aber ohne jedes Passwort für den ganzen Cerbo.
+| Kanalwert | Bedeutung | Display |
+|---|---|---|
+| 0 | Motor aus | kein Abgasalarm, unten „Motor aus: Abgasalarm ruht“ |
+| 1 | Motor läuft | nach dem Start 10 min Schonfrist, danach Überwachung wie gewohnt |
+| 2 | Eingang im Cerbo fehlt oder Typ passt nicht | Überwachung wie ohne Motorsignal, Warnung „Cerbo-Eingang Motor fehlerhaft“ |
+| 3 | Tracker erreicht den Cerbo nicht | Überwachung wie ohne Motorsignal, Warnung „Tracker erreicht Cerbo nicht“ |
+| – | 6 s keine Meldung | Überwachung wie ohne Motorsignal, Warnung „Kein Motorsignal vom Tracker“ |
+
+Beispielzeile vom Tracker, Motor läuft: `12:34:56.789 R 0DF20DE6 00 FD FF FF FF FF FF FF`.
 
 Einrichtung:
 
-1. Cerbo: *Einstellungen > Integrationen > Digitale E/A*: den Eingang auf **Bilgepumpe** stellen (der Typ *Generic I/O* steht im Menü nicht zur Wahl), Alarm aus, Name z. B. „Motor“, **Invertieren ein**. Der offene Eingang liegt auf *high* (= *ein*); ein geschlossener Kontakt, z. B. ein Relais an „Zündung ein“, zieht ihn auf *low*. Mit *Invertieren* gilt deshalb: Kontakt offen = Motor aus, Kontakt geschlossen = Motor läuft. So zeigt das Display auch ohne angeschlossenes Relais „Motor aus“. **Nicht „Generator“** wählen: dieser Typ meldet dem Multi/Quattro einen Generator am AC-Eingang und steuert die Generator-Start/Stopp-Logik.
-2. Cerbo: *Einstellungen > Integrationen > Modbus TCP* einschalten. Unter *Verfügbare Dienste* steht der Eingang mit seiner Geräte-ID, z. B. „Motor – com.victronenergy.digitalinput | Geräte-ID: 1“. Kontrolle vom PC: `Test-NetConnection <IP des Cerbo> -Port 502`.
-3. Display, USB-Konsole: `cerbo=<IP des Cerbo>`.
-4. Display: *Einstellungen > Motorsignal* auf die Geräte-ID stellen (oder Konsole `motor=1`). Die Seite zeigt den Zustand der Verbindung, ebenso `status` an der Konsole. `motor=0` schaltet das Motorsignal aus.
+1. Cerbo und Tracker einrichten wie im README des Trackers (Abschnitt „Cerbo-Gateway“): Eingang Typ *Bilgepumpe*, *Invertieren* ein, Modbus TCP ein; am Tracker `set CerboHost <IP>` und `set CerboUnit <Geräte-ID>`.
+2. Display: *Einstellungen > Motorsignal* auf **Ein** (oder Konsole `motor=ein`). Die Seite und `status` an der Konsole zeigen den gemeldeten Zustand.
+3. Nur falls der Tracker einen anderen Port verwendet: *Einstellungen > Port Tracker* oder Konsole `gwport=<n>`.
 
-Verstanden werden die Zustände low/high (Generic I/O), aus/ein (Bilgepumpe), nein/ja und läuft/gestoppt (Generator); Alarmtypen ergeben „Typ des Eingangs passt nicht“.
+Update von 2.0.x: Das Display fragt den Cerbo nicht mehr selbst ab. War das Motorsignal eingeschaltet (Geräte-ID gesetzt), bleibt es eingeschaltet; die gespeicherte Cerbo-Adresse wird gelöscht. Die Befehle `cerbo=` und `tcptest=` melden nur noch „Nicht mehr nötig“. Damit entfällt auch der blockierende Verbindungsaufbau über den WLAN-Chip (bis 30 s ohne Anzeige und Tasten, wenn der Cerbo nicht erreichbar war).
 
-Hinweis Sicherheit: Modbus TCP hat kein Passwort. Jedes Gerät im selben Netz kann Werte lesen und einige Einstellungen schreiben (z. B. ESS-Sollwerte). Das Sicherheitsprofil für Weboberfläche und MQTT bleibt davon unberührt.
+Beim Start des Displays (und wenn das Motorsignal neu eingeschaltet wird) ruht der Abgasalarm, bis die erste Meldung vom Tracker kommt, höchstens 1 min. Sonst würde ein vom Nachheizen noch heisser Auspuff bei stehendem Motor gleich nach dem Einschalten Alarm auslösen. Unten auf der Seite steht dann „Warte auf Motorsignal vom Tracker“.
 
-Beim Start des Displays (und wenn das Motorsignal neu eingeschaltet wird) ruht der Abgasalarm, bis die erste Meldung vom Cerbo kommt, höchstens 1 min. Sonst würde ein vom Nachheizen noch heisser Auspuff bei stehendem Motor gleich nach dem Einschalten Alarm auslösen. Unten auf der Seite steht dann „Warte auf Motorsignal vom Cerbo“. Kommt in dieser Minute nichts, überwacht das Display wie ohne Motorsignal.
-
-Ohne Relais testen: Im Cerbo *Invertieren* des Eingangs vorübergehend ausschalten – das Display muss zwischen „Motor aus“ und „Motor läuft“ wechseln. Auf der Seite Abgastemperatur steht unten „Motor aus: Abgasalarm ruht“ bzw. kurz nach dem Start „Motor gestartet: Schonfrist“.
-
-Der Verbindungsaufbau läuft über den WLAN-Chip und hält das Display dabei an (Tasten, Anzeige, Konsole), meist unter 1 s. Ist der Cerbo ausgeschaltet oder nicht im Netz, bis etwa 30 s, denn der WLAN-Chip kennt dafür keine Zeitgrenze (ein eigener nicht-blockierender Aufbau führte zu Abstürzen). Deshalb beginnt er erst 3 s nach der WLAN-Verbindung oder einer Änderung und nur, wenn die Hauptseite angezeigt wird und seit 10 s keine Taste gedrückt wurde. Nach einem Fehlschlag folgt der nächste Versuch nach 30 s, danach in wachsenden Abständen bis 5 min. Fehlersuche: Konsole `log=ein`.
+Ohne Relais testen: Im Cerbo *Invertieren* des Eingangs vorübergehend ausschalten – das Display muss zwischen „Motor aus“ und „Motor läuft“ wechseln. Ohne Cerbo: im Tracker-Repository `tools/simulate_cerbo.py`.
 
 ## Raymarine-Helligkeit (PGN 126720)
 

@@ -486,13 +486,12 @@ ConsoleCommand parseConsoleLine(char* line, const char** arg) {
     if (strcmp(s, "status") == 0) return ConsoleCommand::Status;
     if (strncmp(s, "ssid=", 5) == 0) { *arg = s + 5; return ConsoleCommand::Ssid; }
     if (strncmp(s, "pass=", 5) == 0) { *arg = s + 5; return ConsoleCommand::Password; }
-    if (strncmp(s, "cerbo=", 6) == 0) { *arg = s + 6; return ConsoleCommand::CerboHost; }
-    if (strncmp(s, "portal=", 7) == 0) { *arg = s + 7; return ConsoleCommand::Portal; }
-    if (strncmp(s, "mqttpass=", 9) == 0) { *arg = s + 9; return ConsoleCommand::MqttPassword; }
+    if (!strncmp(s, "cerbo=", 6) || !strncmp(s, "portal=", 7) || !strncmp(s, "mqttpass=", 9) ||
+        !strncmp(s, "tcptest=", 8) || !strncmp(s, "tcptest2=", 9))
+        return ConsoleCommand::Obsolete;
+    if (strncmp(s, "gwport=", 7) == 0) { *arg = s + 7; return ConsoleCommand::GatewayPort; }
     if (!strcmp(s, "log=ein") || !strcmp(s, "log=1")) { *arg = "1"; return ConsoleCommand::Log; }
     if (!strcmp(s, "log=aus") || !strcmp(s, "log=0")) { *arg = "0"; return ConsoleCommand::Log; }
-    if (strncmp(s, "tcptest=", 8) == 0) { *arg = s + 8; return ConsoleCommand::TcpTest; }
-    if (strncmp(s, "tcptest2=", 9) == 0) { *arg = s + 9; return ConsoleCommand::TcpTestClassic; }
     if (!strcmp(s, "udp=ein")) { *arg = "1"; return ConsoleCommand::Udp; }
     if (!strcmp(s, "udp=aus")) { *arg = "0"; return ConsoleCommand::Udp; }
     if (strncmp(s, "motor=", 6) == 0) { *arg = s + 6; return ConsoleCommand::EngineInput; }
@@ -530,116 +529,51 @@ bool validSsid(const char* s) {
     return n >= 1 && n <= SSID_MAX;
 }
 
-bool validCerboHost(const char* s) {
-    size_t n = strlen(s);
-    if (n < 1 || n > CERBO_HOST_MAX) return false;
-    for (const char* p = s; *p; p++)
-        if (*p == ' ' || static_cast<unsigned char>(*p) < 0x21) return false;
-    return true;
+bool parseEngineInput(const char* s, uint8_t& on) {
+    if (!strcmp(s, "1") || !strcmp(s, "ein")) { on = 1; return true; }
+    if (!strcmp(s, "0") || !strcmp(s, "aus")) { on = 0; return true; }
+    return false;
 }
 
-bool validPortalId(const char* s) {
-    size_t n = strlen(s);
-    if (n < 1 || n > PORTAL_ID_MAX) return false;
-    for (const char* p = s; *p; p++)
-        if (!((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z'))) return false;
-    return true;
-}
-
-bool validMqttPassword(const char* s) {
-    size_t n = strlen(s);
-    return n >= 1 && n <= MQTT_PASSWORD_MAX;
-}
-
-bool parseEngineInput(const char* s, uint8_t& input) {
-    if (!*s || strlen(s) > 3) return false;
-    unsigned v = 0;
+bool parsePort(const char* s, uint16_t& port) {
+    if (!*s || strlen(s) > 5) return false;
+    unsigned long v = 0;
     for (const char* p = s; *p; p++) {
         if (*p < '0' || *p > '9') return false;
-        v = v * 10 + static_cast<unsigned>(*p - '0');
+        v = v * 10 + static_cast<unsigned long>(*p - '0');
     }
-    if (v > 247) return false;
-    input = static_cast<uint8_t>(v);
+    if (v < 1 || v > 65535) return false;
+    port = static_cast<uint16_t>(v);
     return true;
 }
 
-bool parseHostPort(const char* s, char* host, size_t hostSize, uint16_t& port, uint16_t defaultPort) {
-    const char* colon = strchr(s, ':');
-    size_t n = colon ? static_cast<size_t>(colon - s) : strlen(s);
-    if (n < 1 || n >= hostSize) return false;
-    for (size_t i = 0; i < n; i++)
-        if (static_cast<unsigned char>(s[i]) < 0x21) return false;
-    unsigned long p = defaultPort;
-    if (colon) {
-        const char* d = colon + 1;
-        if (!*d) return false;
-        p = 0;
-        for (; *d; d++) {
-            if (*d < '0' || *d > '9') return false;
-            p = p * 10 + static_cast<unsigned long>(*d - '0');
-            if (p > 65535) return false;
-        }
-        if (p == 0) return false;
-    }
-    memcpy(host, s, n);
-    host[n] = 0;
-    port = static_cast<uint16_t>(p);
+// ---------- Motorsignal vom Tracker ----------
+
+bool decodeSwitchBank(const uint8_t* data, size_t len, uint8_t bank, uint8_t channel, uint8_t& value) {
+    if (channel < 1 || channel > 28) return false;
+    size_t byte = 1 + (channel - 1) / 4;
+    if (len <= byte || data[0] != bank) return false;
+    value = (data[byte] >> (((channel - 1) % 4) * 2)) & 3;
     return true;
 }
 
-void modbusReadRequest(uint8_t out[12], uint16_t transaction, uint8_t unit, uint16_t reg, uint16_t count) {
-    out[0] = transaction >> 8; out[1] = transaction & 0xFF;
-    out[2] = 0; out[3] = 0;          // Protokoll 0 = Modbus
-    out[4] = 0; out[5] = 6;          // folgende Bytes
-    out[6] = unit;
-    out[7] = 3;                      // Holding-Register lesen
-    out[8] = reg >> 8; out[9] = reg & 0xFF;
-    out[10] = count >> 8; out[11] = count & 0xFF;
+void EngineSignal::onValue(uint8_t value, uint32_t now) {
+    has_ = true;
+    value_ = value & 3;
+    at_ = now;
 }
 
-ModbusResult parseModbusReadResponse(const uint8_t* buf, size_t len, uint16_t transaction, uint8_t unit,
-                                     uint16_t& value, uint8_t& exceptionCode, size_t& consumed) {
-    if (len < 6) return ModbusResult::Incomplete;
-    size_t follow = (static_cast<size_t>(buf[4]) << 8) | buf[5];
-    if (buf[2] != 0 || buf[3] != 0 || follow < 3 || follow > 253) return ModbusResult::Invalid;
-    if (len < 6 + follow) return ModbusResult::Incomplete;
-    consumed = 6 + follow;
-    uint16_t tid = (static_cast<uint16_t>(buf[0]) << 8) | buf[1];
-    if (tid != transaction || buf[6] != unit) return ModbusResult::Invalid;
-    if (buf[7] == (3 | 0x80)) {
-        exceptionCode = buf[8];
-        return ModbusResult::Exception;
-    }
-    if (buf[7] != 3 || follow != 5 || buf[8] != 2) return ModbusResult::Invalid;
-    value = (static_cast<uint16_t>(buf[9]) << 8) | buf[10];
-    return ModbusResult::Value;
+EngineReason EngineSignal::reason(uint32_t now) const {
+    if (!has_) return EngineReason::NoMessage;
+    if (now - at_ >= STALE_AFTER_MS) return EngineReason::Stale;
+    if (value_ == 2) return EngineReason::CerboError;
+    if (value_ == 3) return EngineReason::CerboUnavailable;
+    return EngineReason::Ok;
 }
 
-EngineState engineFromDigitalInputState(long state) {
-    switch (state) {
-        case 1: case 3: case 5: case 10: return EngineState::Running;
-        case 0: case 2: case 4: case 11: return EngineState::Off;
-        default: return EngineState::Unknown;
-    }
-}
-
-bool parseVictronInt(const char* payload, size_t length, long& value) {
-    char buf[64];
-    if (length == 0 || length >= sizeof(buf)) return false;
-    memcpy(buf, payload, length);
-    buf[length] = 0;
-    const char* p = strstr(buf, "\"value\"");
-    if (!p) return false;
-    p = strchr(p + 7, ':');
-    if (!p) return false;
-    p++;
-    while (*p == ' ') p++;
-    if (*p == 'n') return false;   // null
-    char* end;
-    double v = strtod(p, &end);
-    if (end == p) return false;
-    value = static_cast<long>(v);
-    return true;
+EngineState EngineSignal::state(uint32_t now) const {
+    if (reason(now) != EngineReason::Ok) return EngineState::Unknown;
+    return value_ == 1 ? EngineState::Running : EngineState::Off;
 }
 
 bool validPassword(const char* s) {

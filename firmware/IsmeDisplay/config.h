@@ -1,10 +1,11 @@
 #pragma once
 
-#define FW_VERSION              "2.0.8"
+#define FW_VERSION              "2.1.0"
 
 // Standardwerte. Die Einstellungen am Geraet werden im Flash gespeichert.
 #define DEFAULT_CHAIN_PORT      1458    // ChainCounter, Spezifikation V1.9
 #define DEFAULT_N2K_PORT        1457    // YDWG-02, RAW-Format
+#define DEFAULT_GATEWAY_PORT    1459    // Tracker: Motorstatus vom Cerbo, PGN 127501
 #define DEFAULT_ALARM_LIMIT     50      // Abgastemperatur in Grad Celsius
 
 #define WIFI_RETRY_MS           15000   // WLAN neu verbinden, wenn so lange keine Verbindung besteht
