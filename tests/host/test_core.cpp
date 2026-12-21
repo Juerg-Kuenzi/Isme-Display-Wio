@@ -209,62 +209,28 @@ static void testConsole() {
     CHECK(over == 1 && lines == 0);
     feed("status\r", lines, over, last); CHECK(lines == 1 && strcmp(last, "status") == 0);
 
-    char h1[] = "cerbo=192.168.5.20"; CHECK(parseConsoleLine(h1, &arg) == ConsoleCommand::CerboHost);
-    CHECK(!strcmp(arg, "192.168.5.20") && validCerboHost(arg));
-    char h2[] = "portal=c0619ab68636"; CHECK(parseConsoleLine(h2, &arg) == ConsoleCommand::Portal);
-    CHECK(validPortalId(arg));
-    char h3[] = "mqttpass=geheim"; CHECK(parseConsoleLine(h3, &arg) == ConsoleCommand::MqttPassword);
-    CHECK(!strcmp(arg, "geheim") && validMqttPassword(arg));
-    CHECK(!validCerboHost("") && !validCerboHost("192.168 .5.20"));
-    CHECK(!validPortalId("c0619ab6-8636") && !validPortalId(""));
-    CHECK(!validMqttPassword(""));
+    char h1[] = "cerbo=192.168.5.20"; CHECK(parseConsoleLine(h1, &arg) == ConsoleCommand::Obsolete);
+    char h2[] = "portal=c0619ab68636"; CHECK(parseConsoleLine(h2, &arg) == ConsoleCommand::Obsolete);
+    char h3[] = "mqttpass=geheim"; CHECK(parseConsoleLine(h3, &arg) == ConsoleCommand::Obsolete);
+    char t1[] = "tcptest=192.168.5.12:80"; CHECK(parseConsoleLine(t1, &arg) == ConsoleCommand::Obsolete);
     char l1[] = "log=1"; CHECK(parseConsoleLine(l1, &arg) == ConsoleCommand::Log && !strcmp(arg, "1"));
     char l0[] = " log=0\r"; CHECK(parseConsoleLine(l0, &arg) == ConsoleCommand::Log && !strcmp(arg, "0"));
     char le[] = "log=ein"; CHECK(parseConsoleLine(le, &arg) == ConsoleCommand::Log && !strcmp(arg, "1"));
     char la[] = "log=aus"; CHECK(parseConsoleLine(la, &arg) == ConsoleCommand::Log && !strcmp(arg, "0"));
     char l2[] = "log=2"; CHECK(parseConsoleLine(l2, &arg) == ConsoleCommand::Unknown);
-    char t1[] = "tcptest=192.168.5.12:80"; CHECK(parseConsoleLine(t1, &arg) == ConsoleCommand::TcpTest);
-    char hb[40]; uint16_t hp = 0;
-    CHECK(parseHostPort(arg, hb, sizeof(hb), hp, 8883) && !strcmp(hb, "192.168.5.12") && hp == 80);
-    CHECK(parseHostPort("192.168.5.12", hb, sizeof(hb), hp, 8883) && hp == 8883);
-    CHECK(!parseHostPort("192.168.5.12:", hb, sizeof(hb), hp, 8883) && !parseHostPort(":80", hb, sizeof(hb), hp, 8883));
-    CHECK(!parseHostPort("a:70000", hb, sizeof(hb), hp, 1) && !parseHostPort("a:8x", hb, sizeof(hb), hp, 1));
-    CHECK(!parseHostPort("a:0", hb, sizeof(hb), hp, 1) && !parseHostPort("abcdef", hb, 4, hp, 1));
-    char t2[] = "tcptest2=x"; CHECK(parseConsoleLine(t2, &arg) == ConsoleCommand::TcpTestClassic);
     char u0[] = "udp=aus"; CHECK(parseConsoleLine(u0, &arg) == ConsoleCommand::Udp && !strcmp(arg, "0"));
-    char m1[] = "motor=0"; CHECK(parseConsoleLine(m1, &arg) == ConsoleCommand::EngineInput);
+    char m1[] = "motor=ein"; CHECK(parseConsoleLine(m1, &arg) == ConsoleCommand::EngineInput);
     uint8_t in = 9;
-    CHECK(parseEngineInput(arg, in) && in == 0);
-    CHECK(parseEngineInput("4", in) && in == 4);
-    CHECK(parseEngineInput("247", in) && in == 247);
-    CHECK(!parseEngineInput("248", in) && !parseEngineInput("", in) && !parseEngineInput("1x", in) && in == 247);
-
-    // Modbus TCP
-    uint8_t rq[12];
-    modbusReadRequest(rq, 0x1234, 1, MODBUS_REG_DIGITALINPUT_STATE, 1);
-    const uint8_t expRq[12] = {0x12, 0x34, 0, 0, 0, 6, 1, 3, 0x0D, 0x5E, 0, 1};
-    CHECK(memcmp(rq, expRq, 12) == 0);
-    const uint8_t ok[11] = {0x12, 0x34, 0, 0, 0, 5, 1, 3, 2, 0, 3};
-    uint16_t val = 0; uint8_t exc = 0; size_t used = 0;
-    CHECK(parseModbusReadResponse(ok, 5, 0x1234, 1, val, exc, used) == ModbusResult::Incomplete);
-    CHECK(parseModbusReadResponse(ok, 10, 0x1234, 1, val, exc, used) == ModbusResult::Incomplete);
-    CHECK(parseModbusReadResponse(ok, 11, 0x1234, 1, val, exc, used) == ModbusResult::Value && val == 3 && used == 11);
-    CHECK(parseModbusReadResponse(ok, 11, 0x1235, 1, val, exc, used) == ModbusResult::Invalid);
-    CHECK(parseModbusReadResponse(ok, 11, 0x1234, 2, val, exc, used) == ModbusResult::Invalid);
-    const uint8_t ex[9] = {0x12, 0x34, 0, 0, 0, 3, 1, 0x83, 0x0B};
-    CHECK(parseModbusReadResponse(ex, 9, 0x1234, 1, val, exc, used) == ModbusResult::Exception && exc == 0x0B && used == 9);
-    const uint8_t bad[9] = {0x12, 0x34, 0, 1, 0, 3, 1, 0x83, 0x0B};
-    CHECK(parseModbusReadResponse(bad, 9, 0x1234, 1, val, exc, used) == ModbusResult::Invalid);
-    CHECK(engineFromDigitalInputState(3) == EngineState::Running && engineFromDigitalInputState(2) == EngineState::Off);
-    CHECK(engineFromDigitalInputState(1) == EngineState::Running && engineFromDigitalInputState(0) == EngineState::Off);
-    CHECK(engineFromDigitalInputState(10) == EngineState::Running && engineFromDigitalInputState(11) == EngineState::Off);
-    CHECK(engineFromDigitalInputState(8) == EngineState::Unknown && engineFromDigitalInputState(7) == EngineState::Unknown);
-    long v = -1;
-    CHECK(parseVictronInt("{\"value\": 1}", 12, v) && v == 1);
-    CHECK(parseVictronInt("{\"value\":0}", 11, v) && v == 0);
-    CHECK(!parseVictronInt("{\"value\": null}", 15, v));
-    CHECK(!parseVictronInt("", 0, v));
-    CHECK(parseVictronInt("{\"value\": 20.43}", 15, v) && v == 20);
+    CHECK(parseEngineInput(arg, in) && in == 1);
+    CHECK(parseEngineInput("0", in) && in == 0);
+    CHECK(parseEngineInput("1", in) && in == 1);
+    CHECK(parseEngineInput("aus", in) && in == 0);
+    CHECK(!parseEngineInput("4", in) && !parseEngineInput("", in) && !parseEngineInput("Ein", in) && in == 0);
+    char g1[] = "gwport=1459"; CHECK(parseConsoleLine(g1, &arg) == ConsoleCommand::GatewayPort);
+    uint16_t port = 0;
+    CHECK(parsePort(arg, port) && port == 1459);
+    CHECK(parsePort("65535", port) && port == 65535);
+    CHECK(!parsePort("0", port) && !parsePort("65536", port) && !parsePort("", port) && !parsePort("14x", port));
 
     CHECK(!validSsid("")); CHECK(validSsid("a"));
     CHECK(validSsid("12345678901234567890123456789012"));
@@ -272,6 +238,50 @@ static void testConsole() {
     CHECK(validPassword("")); CHECK(!validPassword("1234567")); CHECK(validPassword("12345678"));
     CHECK(validPassword("1234567890123456789012345678901234567890123456789012345678901234"));
     CHECK(!validPassword("12345678901234567890123456789012345678901234567890123456789012345"));
+}
+
+// Motorsignal vom Tracker: PGN 127501, Zeilen wie sie der Tracker sendet
+static void testEngineSignal() {
+    CanFrame f;
+    const char* run = "12:34:56.789 R 0DF20DE6 00 FD FF FF FF FF FF FF";
+    CHECK(parseYdRawLine(run, strlen(run), f) && f.pgn == PGN_BINARY_SWITCH_BANK && f.source == 230);
+    uint8_t v = 9;
+    CHECK(decodeSwitchBank(f.data, f.length, ENGINE_BANK, ENGINE_CHANNEL, v) && v == 1);
+    CHECK(!decodeSwitchBank(f.data, f.length, 1, ENGINE_CHANNEL, v));       // andere Bank
+    CHECK(decodeSwitchBank(f.data, f.length, 0, 2, v) && v == 3);           // Kanal 2 nicht verfuegbar
+    CHECK(!decodeSwitchBank(f.data, f.length, 0, 0, v) && !decodeSwitchBank(f.data, f.length, 0, 29, v));
+    const uint8_t d[8] = {0x07, 0xE4, 0xF1, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};  // Kanaele 0,1,2,3, dann 1,0
+    CHECK(decodeSwitchBank(d, 8, 7, 1, v) && v == 0);
+    CHECK(decodeSwitchBank(d, 8, 7, 2, v) && v == 1);
+    CHECK(decodeSwitchBank(d, 8, 7, 3, v) && v == 2);
+    CHECK(decodeSwitchBank(d, 8, 7, 4, v) && v == 3);
+    CHECK(decodeSwitchBank(d, 8, 7, 5, v) && v == 1);
+    CHECK(decodeSwitchBank(d, 8, 7, 6, v) && v == 0);
+    CHECK(!decodeSwitchBank(d, 1, 7, 1, v));
+
+    EngineSignal s;
+    CHECK(s.state(0) == EngineState::Unknown && s.reason(0) == EngineReason::NoMessage);
+    s.onValue(1, 1000);
+    CHECK(s.state(1000) == EngineState::Running && s.reason(6999) == EngineReason::Ok);
+    CHECK(s.state(7000) == EngineState::Unknown && s.reason(7000) == EngineReason::Stale);
+    s.onValue(0, 8000);
+    CHECK(s.state(8000) == EngineState::Off);
+    s.onValue(2, 9000);
+    CHECK(s.state(9000) == EngineState::Unknown && s.reason(9000) == EngineReason::CerboError);
+    s.onValue(3, 9500);
+    CHECK(s.state(9500) == EngineState::Unknown && s.reason(9500) == EngineReason::CerboUnavailable);
+    s.forget();
+    CHECK(s.reason(9500) == EngineReason::NoMessage);
+
+    // Start erkannt ueber den Tracker: aus -> laeuft gibt Schonfrist
+    EngineGate g;
+    g.setEnabled(true, 0);
+    s.onValue(0, 0);
+    g.onState(s.state(0), 0);
+    g.onReading(64);
+    s.onValue(1, 2000);
+    g.onState(s.state(2000), 2000);
+    CHECK(g.inGrace(2000) && !g.monitorAllowed(65, 2000) && g.monitorAllowed(66.5f, 2000));
 }
 
 // Faelle aus dem Betrieb (18.11.2026), Alarmwert 60 C
@@ -431,6 +441,7 @@ int main() {
     testWindlass(); testCommands(); testYdRaw(); testExhaust(); testChain(); testClock(); testFormat();
     testConsole(); testBacklight(); testRaymarineBrightness(); testPages();
     testEngineGate();
+    testEngineSignal();
     if (failures) { printf("%d Fehler\n", failures); return 1; }
     printf("ALLE TESTS OK\n");
     return 0;

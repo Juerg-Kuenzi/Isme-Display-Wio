@@ -17,7 +17,6 @@
 #include "app.h"
 #include "config.h"
 #include "core.h"
-#include "cerbo.h"
 
 // Die WLAN-Zugangsdaten werden ueber die USB-Konsole gesetzt und im Flash
 // gespeichert (ab Firmware 1.5.0). secrets.h ist nur noch optional: Falls
@@ -53,6 +52,7 @@ namespace {
 TFT_eSPI tft;
 WiFiUDP chainUdp;
 WiFiUDP n2kUdp;
+WiFiUDP gwUdp;     // Motorsignal vom Tracker (Cerbo-Gateway)
 
 // ---------------------------------------------------------------------------
 // Einstellungen im Flash
@@ -66,7 +66,8 @@ WiFiUDP n2kUdp;
 const uint32_t SETTINGS_MAGIC_V3 = 0x15E00003;   // Firmware 1.5.x, ohne Nachtstufe
 const uint32_t SETTINGS_MAGIC_V4 = 0x15E00004;   // Firmware 1.6.x, ohne Displaygruppe
 const uint32_t SETTINGS_MAGIC_V5 = 0x15E00005;   // Firmware 1.7.x-1.9.x, ohne Motorsignal
-const uint32_t SETTINGS_MAGIC = 0x15E00006;
+const uint32_t SETTINGS_MAGIC_V6 = 0x15E00006;   // Firmware 2.0.x, Motorsignal direkt vom Cerbo
+const uint32_t SETTINGS_MAGIC = 0x15E00007;
 const uint8_t DEFAULT_HELM_GROUP = 1;            // Raymarine "Helm 1" = Bruecke
 const uint32_t SETTINGS_FLASH_ADDR = 0x7E000;   // letzter Loeschblock (8 KB)
 
@@ -82,17 +83,21 @@ struct Settings {
     char password[PASSWORD_MAX + 1];   // nullterminiert, leer = offenes Netz
     uint8_t nightLevel;                // ab 1.6.0: Helligkeit in der Nacht, Stufe 1 bis 10
     uint8_t helmGroup;                 // ab 1.7.0: nachts der Helligkeit dieser Raymarine-Gruppe folgen, 0 = aus
-    // ab 2.0.0: Motorsignal vom Cerbo GX (Modbus TCP)
-    uint8_t engineInput;               // 0 = aus, sonst Geraete-ID (Modbus Unit-ID) des Digitaleingangs
-    char cerboHost[CERBO_HOST_MAX + 1];
+    // ab 2.0.0: Motorsignal. Ab 2.1.0 vom Tracker (PGN 127501), bis 2.0.x direkt vom Cerbo
+    uint8_t engineInput;               // 1 = Motorsignal benutzen, 0 = aus (2.0.x: Geraete-ID)
+    char cerboHost[CERBO_HOST_MAX + 1];         // nicht mehr benutzt, wird geloescht
     char portalId[PORTAL_ID_MAX + 1];           // nicht mehr benutzt (war MQTT), wird geloescht
     char mqttPassword[MQTT_PASSWORD_MAX + 1];   // nicht mehr benutzt (war MQTT), wird geloescht
+    uint16_t gatewayPort;              // ab 2.1.0: UDP-Port des Trackers
 };
 
 Settings settings;
 void defaultEngineSettings() {
     settings.engineInput = 0;
-    settings.cerboHost[0] = settings.portalId[0] = settings.mqttPassword[0] = 0;
+    memset(settings.cerboHost, 0, sizeof(settings.cerboHost));
+    memset(settings.portalId, 0, sizeof(settings.portalId));
+    memset(settings.mqttPassword, 0, sizeof(settings.mqttPassword));
+    settings.gatewayPort = DEFAULT_GATEWAY_PORT;
 }
 FlashStorageClass<Settings> settingsStore(reinterpret_cast<const void*>(SETTINGS_FLASH_ADDR));
 
@@ -116,6 +121,15 @@ void loadSettings() {
         // Update von 1.7.x bis 1.9.x: neu ist nur das Motorsignal, standardmaessig aus
         settings.magic = SETTINGS_MAGIC;
         defaultEngineSettings();
+        saveSettings();
+    }
+    if (settings.magic == SETTINGS_MAGIC_V6) {
+        // Update von 2.0.x: das Motorsignal kommt jetzt vom Tracker. War es
+        // eingeschaltet (Geraete-ID gesetzt), bleibt es ein; Cerbo-Adresse weg.
+        uint8_t was = settings.engineInput;
+        defaultEngineSettings();
+        settings.engineInput = was ? 1 : 0;
+        settings.magic = SETTINGS_MAGIC;
         saveSettings();
     }
     if (settings.magic != SETTINGS_MAGIC) {
@@ -143,11 +157,12 @@ void loadSettings() {
     if (settings.toneHz < TONE_MIN_HZ || settings.toneHz > TONE_MAX_HZ) settings.toneHz = TONE_DEFAULT_HZ;
     settings.ssid[sizeof(settings.ssid) - 1] = 0;
     settings.password[sizeof(settings.password) - 1] = 0;
-    if (settings.engineInput > 247) settings.engineInput = 0;
-    settings.cerboHost[sizeof(settings.cerboHost) - 1] = 0;
+    if (settings.engineInput > 1) settings.engineInput = 0;
+    if (settings.gatewayPort == 0) settings.gatewayPort = DEFAULT_GATEWAY_PORT;
     // Vorabversionen 2.0.0-2.0.6 (MQTT) speicherten Portal ID und MQTT-Passwort:
     // nicht mehr gebraucht, das Passwort soll nicht im Flash bleiben
-    if (settings.portalId[0] || settings.mqttPassword[0]) {
+    if (settings.portalId[0] || settings.mqttPassword[0] || settings.cerboHost[0]) {
+        memset(settings.cerboHost, 0, sizeof(settings.cerboHost));
         memset(settings.portalId, 0, sizeof(settings.portalId));
         memset(settings.mqttPassword, 0, sizeof(settings.mqttPassword));
         saveSettings();
@@ -384,19 +399,19 @@ enum class UiScreen { Main, Menu, Detail, Info };
 
 enum Item {
     ITEM_NIGHT, ITEM_HELM, ITEM_ENGINE, ITEM_ZERO, ITEM_LENGTH, ITEM_PORT, ITEM_DEBOUNCE, ITEM_FACTOR, ITEM_RESTART,
-    ITEM_N2K_PORT, ITEM_ALARM, ITEM_TONE, ITEM_TIMEZONE, ITEM_INFO, ITEM_COUNT
+    ITEM_N2K_PORT, ITEM_GW_PORT, ITEM_ALARM, ITEM_TONE, ITEM_TIMEZONE, ITEM_INFO, ITEM_COUNT
 };
 
 const char* const ITEM_LABELS[ITEM_COUNT] = {
     "Nachthelligkeit", "Helligkeit folgt", "Motorsignal", "Zähler nullen", "Länge setzen", "Port ChainCounter", "Entprellzeit",
-    "Umrechnungsfaktor", "Restart", "Port NMEA2000", "Alarmwert Abgas", "Ton testen",
+    "Umrechnungsfaktor", "Restart", "Port NMEA2000", "Port Tracker", "Alarmwert Abgas", "Ton testen",
     "Zeitzone", "Informationen",
 };
 
 const char* const ITEM_TEXT[ITEM_COUNT] = {
     "Helligkeit bei Nacht. Die rechte Taste schaltet zwischen Tag (hell) und Nacht (rot, diese Stufe) um.",
     "Nachts übernimmt das Display die Helligkeitsstufe dieser Raymarine-Displaygruppe, sobald sie dort verstellt wird.",
-    "Digitaleingang des Cerbo (Typ Generic I/O, high = Motor läuft). Motor aus: kein Abgasalarm. Zugang über die USB-Konsole.",
+    "Motorstatus vom Tracker (Cerbo-Eingang). Motor aus: kein Abgasalarm. Ohne Meldung: Überwachung wie ohne Signal.",
     "Setzt den Kettenzähler auf 0. Das Gerät speichert den Wert spätestens nach 15 Minuten.",
     "Setzt die Kettenlänge in ganzen Metern. Das Gerät speichert den Wert spätestens nach 15 Minuten.",
     "Port, auf dem der ChainCounter sendet. Am Gerät wird er an der Konsole mit port= eingestellt.",
@@ -404,6 +419,7 @@ const char* const ITEM_TEXT[ITEM_COUNT] = {
     "Meter pro Umdrehung. Das Gerät meldet diesen Wert nicht zurück.",
     "Das Gerät speichert seine Daten und startet neu. Dafür braucht es Firmware 1.2.0.",
     "Port, auf dem die NMEA2000-Bridge (YDWG-02) im RAW-Format sendet.",
+    "Port, auf dem der Tracker den Motorstatus vom Cerbo sendet (PGN 127501, RAW-Format).",
     "Darüber gibt es Alarm mit Ton. Der Alarm endet 1 °C unter dem Alarmwert.",
     "Spielt den Alarmton. Stell die Tonhöhe so ein, dass er am lautesten ist.",
     "Die Ortszeit ist die UTC-Zeit vom GPS (NMEA2000) plus diese Zahl von Stunden.",
@@ -418,8 +434,11 @@ uint16_t testToneHz = TONE_DEFAULT_HZ;   // Tonhoehe auf der Seite "Ton testen"
 int testUtcOffset = 0;                   // Zeitzone auf der Seite "Zeitzone"
 int testNightLevel = NIGHT_LEVEL_DEFAULT;   // Stufe auf der Seite "Nachthelligkeit"
 int testHelmGroup = DEFAULT_HELM_GROUP;     // Gruppe auf der Seite "Helligkeit folgt"
-int testEngineInput = 0;                    // Eingang auf der Seite "Motorsignal"
+int testEngineInput = 0;                    // Ein/Aus auf der Seite "Motorsignal"
 EngineGate engineGate;                      // Motor laeuft / aus / unbekannt, Schonfrist
+EngineSignal engineSignal;                  // letzte Meldung des Trackers
+IPAddress trackerIp;
+bool trackerKnown = false;
 
 // Zuletzt von der Raymarine-Gruppe gemeldete Stufe, 0 = noch keine Meldung.
 // Die Instrumente senden nur bei einer Aenderung; bis dahin gilt die eigene
@@ -481,23 +500,30 @@ long editorValue() {
 
 bool itemHasEditor(Item item) {
     return item == ITEM_LENGTH || item == ITEM_PORT || item == ITEM_DEBOUNCE || item == ITEM_FACTOR ||
-           item == ITEM_N2K_PORT || item == ITEM_ALARM;
+           item == ITEM_N2K_PORT || item == ITEM_GW_PORT || item == ITEM_ALARM;
 }
 
 // Einstellungen, die nur das Display betreffen und nichts ans Geraet senden
 bool itemIsLocal(Item item) {
-    return item == ITEM_PORT || item == ITEM_N2K_PORT || item == ITEM_ALARM || item == ITEM_TONE ||
+    return item == ITEM_PORT || item == ITEM_N2K_PORT || item == ITEM_GW_PORT || item == ITEM_ALARM || item == ITEM_TONE ||
            item == ITEM_TIMEZONE || item == ITEM_NIGHT || item == ITEM_HELM || item == ITEM_ENGINE;
 }
 
 // ---------------------------------------------------------------------------
 // WLAN und UDP
 // ---------------------------------------------------------------------------
-void openUdp() {
+void closeUdp() {
     chainUdp.stop();
     n2kUdp.stop();
+    gwUdp.stop();
+    udpOpen = false;
+}
+
+void openUdp() {
+    closeUdp();
     chainUdp.begin(settings.chainPort);
     n2kUdp.begin(settings.n2kPort);
+    gwUdp.begin(settings.gatewayPort);
     udpOpen = true;
 }
 
@@ -533,11 +559,7 @@ void serviceWifi(uint32_t now) {
     }
     if (connected && !udpOpen && !udpBlocked) openUdp();
     if (!connected) {
-        if (udpOpen) {
-            chainUdp.stop();
-            n2kUdp.stop();
-            udpOpen = false;
-        }
+        if (udpOpen) closeUdp();
         if (now - wifiStartedAt > WIFI_RETRY_MS) startWifi(now);
     }
     wifiConnected = connected;
@@ -586,6 +608,24 @@ void handleN2kPacket(const char* text, int len, IPAddress sender, uint32_t now) 
     }
 }
 
+// Motorsignal vom Tracker: wenige kurze Zeilen, PGN 127501 Bank 0 Kanal 1
+void handleGatewayPacket(const char* text, int len, IPAddress sender, uint32_t now) {
+    int start = 0;
+    for (int i = 0; i <= len; i++) {
+        if (i == len || text[i] == '\n') {
+            CanFrame frame;
+            uint8_t value;
+            if (parseYdRawLine(text + start, i - start, frame) && frame.pgn == PGN_BINARY_SWITCH_BANK &&
+                decodeSwitchBank(frame.data, frame.length, ENGINE_BANK, ENGINE_CHANNEL, value)) {
+                engineSignal.onValue(value, now);
+                trackerIp = sender;
+                trackerKnown = true;
+            }
+            start = i + 1;
+        }
+    }
+}
+
 void pollUdp(uint32_t now) {
     if (!udpOpen) return;
     for (int i = 0; i < 6; i++) {
@@ -597,6 +637,11 @@ void pollUdp(uint32_t now) {
         if (n2kUdp.parsePacket() <= 0) break;
         int len = n2kUdp.read(reinterpret_cast<uint8_t*>(rxBuffer), sizeof(rxBuffer) - 1);
         if (len > 0) handleN2kPacket(rxBuffer, len, n2kUdp.remoteIP(), now);
+    }
+    for (int i = 0; i < 4; i++) {
+        if (gwUdp.parsePacket() <= 0) break;
+        int len = gwUdp.read(reinterpret_cast<uint8_t*>(rxBuffer), sizeof(rxBuffer) - 1);
+        if (len > 0) handleGatewayPacket(rxBuffer, len, gwUdp.remoteIP(), now);
     }
 }
 
@@ -700,6 +745,24 @@ const char* chainWarning(uint32_t now, char* buf, size_t size) {
                                        static_cast<unsigned long>(chain.secondsSinceData(now)));
     else snprintf(buf, size, "Warte auf Daten auf Port %u.", settings.chainPort);
     return buf;
+}
+
+// Zustand des Motorsignals in Worten (Konsole, Seite "Motorsignal")
+void engineStatus(char* buf, size_t size, uint32_t now) {
+    switch (engineSignal.reason(now)) {
+        case EngineReason::Ok:
+            snprintf(buf, size, "%s", engineSignal.state(now) == EngineState::Running ? "Motor laeuft" : "Motor aus");
+            break;
+        case EngineReason::NoMessage:
+            snprintf(buf, size, "keine Meldung vom Tracker (Port %u)", settings.gatewayPort);
+            break;
+        case EngineReason::Stale:
+            snprintf(buf, size, "keine Meldung vom Tracker seit %lu s",
+                     static_cast<unsigned long>(engineSignal.secondsSinceData(now)));
+            break;
+        case EngineReason::CerboError: snprintf(buf, size, "Tracker: Eingang im Cerbo fehlt/falscher Typ"); break;
+        case EngineReason::CerboUnavailable: snprintf(buf, size, "Tracker erreicht den Cerbo nicht"); break;
+    }
 }
 
 const char* n2kWarning(uint32_t now, char* buf, size_t size) {
@@ -845,11 +908,15 @@ void renderN2kPage(uint32_t now) {
                 break;
             case EngineState::Unknown:
                 if (engineGate.inStartupHold(now)) {
-                    snprintf(l1, sizeof(l1), "Warte auf Motorsignal vom Cerbo");
+                    snprintf(l1, sizeof(l1), "Warte auf Motorsignal vom Tracker");
                     snprintf(l2, sizeof(l2), "Abgasalarm ruht hoechstens 1 min");
                     break;
                 }
-                snprintf(l1, sizeof(l1), "Kein Motorsignal vom Cerbo:");
+                switch (engineSignal.reason(now)) {
+                    case EngineReason::CerboUnavailable: snprintf(l1, sizeof(l1), "Tracker erreicht Cerbo nicht:"); break;
+                    case EngineReason::CerboError: snprintf(l1, sizeof(l1), "Cerbo-Eingang Motor fehlerhaft:"); break;
+                    default: snprintf(l1, sizeof(l1), "Kein Motorsignal vom Tracker:"); break;
+                }
                 snprintf(l2, sizeof(l2), "Abgasalarm wie ohne Motorsignal");
                 warning = true;
                 break;
@@ -959,8 +1026,7 @@ void renderMenu() {
         }
         if (i == ITEM_HELM) snprintf(value, sizeof(value), "%s", helmGroupName(settings.helmGroup));
         if (i == ITEM_ENGINE) {
-            if (settings.engineInput) snprintf(value, sizeof(value), "ID %u", settings.engineInput);
-            else snprintf(value, sizeof(value), "Aus");
+            snprintf(value, sizeof(value), "%s", settings.engineInput ? "Ein" : "Aus");
         }
         if (i == ITEM_TONE) snprintf(value, sizeof(value), "%u Hz", settings.toneHz);
         if (i == ITEM_TIMEZONE) formatUtcOffset(value, sizeof(value), settings.utcOffset);
@@ -1099,10 +1165,9 @@ void renderDetail(uint32_t now) {
         }
     } else if (item == ITEM_ENGINE) {
         char state[64] = "";
-        if (testEngineInput == settings.engineInput && settings.engineInput) cerbo::status(state, sizeof(state));
+        if (testEngineInput == settings.engineInput && settings.engineInput) engineStatus(state, sizeof(state), now);
         char name[16];
-        if (testEngineInput) snprintf(name, sizeof(name), "Geraete-ID %d", testEngineInput);
-        else snprintf(name, sizeof(name), "Aus");
+        snprintf(name, sizeof(name), "%s", testEngineInput ? "Ein" : "Aus");
         snprintf(sig, sizeof(sig), "%s|%s", name, state);
         if (changed(R_EDITOR, sig)) {
             tft.fillRect(0, 112, 320, 36, pal.bg);
@@ -1140,7 +1205,7 @@ void renderDetail(uint32_t now) {
     else if (item == ITEM_TIMEZONE) footer("Auf/ab: Zeitzone   Drücken: speichern");
     else if (item == ITEM_NIGHT) footer("Auf/ab: Stufe   Drücken: speichern");
     else if (item == ITEM_HELM) footer("Auf/ab: Gruppe   Drücken: speichern");
-    else if (item == ITEM_ENGINE) footer("Auf/ab: Geräte-ID   Drücken: speichern");
+    else if (item == ITEM_ENGINE) footer("Auf/ab: Ein/Aus   Drücken: speichern");
     else footer(itemIsLocal(item) ? "Drücken: speichern   Taste links: zurück" : "Drücken: senden   Taste links: zurück");
 }
 
@@ -1257,6 +1322,7 @@ void openDetail(Item item) {
         }
         case ITEM_PORT: setEditor(settings.chainPort, 5, 0, ""); break;
         case ITEM_N2K_PORT: setEditor(settings.n2kPort, 5, 0, ""); break;
+        case ITEM_GW_PORT: setEditor(settings.gatewayPort, 5, 0, ""); break;
         case ITEM_DEBOUNCE: setEditor(10, 4, 0, "ms"); break;
         case ITEM_FACTOR: setEditor(4000, 7, 4, "m/U"); break;
         case ITEM_ALARM: setEditor(settings.alarmLimit, 3, 0, "°C"); break;
@@ -1305,14 +1371,21 @@ void submitDetail() {
             break;
         }
         case ITEM_PORT:
-        case ITEM_N2K_PORT: {
+        case ITEM_N2K_PORT:
+        case ITEM_GW_PORT: {
             if (!inRange(v, PORT_MIN, PORT_MAX, "")) break;
             bool chainPort = detailItem == ITEM_PORT;
-            if (v == (chainPort ? settings.n2kPort : settings.chainPort)) {
-                snprintf(messages[detailItem], sizeof(messages[0]), "Diesen Port verwendet schon die andere Verbindung.");
+            bool gwPort = detailItem == ITEM_GW_PORT;
+            if ((!chainPort && v == settings.chainPort) || (detailItem != ITEM_N2K_PORT && v == settings.n2kPort) ||
+                (!gwPort && v == settings.gatewayPort)) {
+                snprintf(messages[detailItem], sizeof(messages[0]), "Diesen Port verwendet schon eine andere Verbindung.");
                 break;
             }
-            if (chainPort) {
+            if (gwPort) {
+                settings.gatewayPort = static_cast<uint16_t>(v);
+                engineSignal.forget();
+                trackerKnown = false;
+            } else if (chainPort) {
                 settings.chainPort = static_cast<uint16_t>(v);
                 chain.forget();
                 deviceKnown = false;
@@ -1357,11 +1430,7 @@ void submitDetail() {
         case ITEM_ENGINE:
             settings.engineInput = static_cast<uint8_t>(testEngineInput);
             saveSettings();
-            cerbo::reset();
-            if (settings.engineInput)
-                snprintf(messages[detailItem], sizeof(messages[0]), "Motorsignal von Geraete-ID %u.", settings.engineInput);
-            else
-                snprintf(messages[detailItem], sizeof(messages[0]), "Motorsignal aus.");
+            snprintf(messages[detailItem], sizeof(messages[0]), "%s", settings.engineInput ? "Motorsignal ein." : "Motorsignal aus.");
             break;
         case ITEM_TIMEZONE: {
             settings.utcOffset = static_cast<int8_t>(testUtcOffset);
@@ -1423,8 +1492,7 @@ void handleKey(int key) {
                 break;
             }
             if (detailItem == ITEM_ENGINE) {
-                if (key == K_UP && testEngineInput < 247) testEngineInput++;
-                if (key == K_DOWN && testEngineInput > 0) testEngineInput--;
+                if (key == K_UP || key == K_DOWN) testEngineInput = !testEngineInput;
                 if (key == K_UP || key == K_DOWN) messages[ITEM_ENGINE][0] = 0;
                 if (key == K_LEFT) show(UiScreen::Menu);
                 break;
@@ -1529,15 +1597,19 @@ void consoleStatus() {
     else snprintf(line, sizeof(line), "Helligkeit folgt: %s, noch keine Meldung", helmGroupName(settings.helmGroup));
     consolePrint(line);
     char st[64];
-    cerbo::status(st, sizeof(st));
-    if (settings.engineInput) snprintf(line, sizeof(line), "Motorsignal    : Geraete-ID %u, %s", settings.engineInput, st);
+    engineStatus(st, sizeof(st), millis());
+    if (settings.engineInput) snprintf(line, sizeof(line), "Motorsignal    : ein, %s", st);
     else snprintf(line, sizeof(line), "Motorsignal    : aus");
     consolePrint(line);
-    snprintf(line, sizeof(line), "Cerbo          : %s (Modbus TCP, Port 502)",
-             settings.cerboHost[0] ? settings.cerboHost : "(nicht gesetzt)");
-    consolePrint(line);
-    snprintf(line, sizeof(line), "Port ChainCounter: %u, Port NMEA2000: %u",
-             static_cast<unsigned>(settings.chainPort), static_cast<unsigned>(settings.n2kPort));
+    if (trackerKnown) {
+        char ip[20];
+        formatIp(ip, sizeof(ip), trackerIp);
+        snprintf(line, sizeof(line), "Tracker        : %s", ip);
+        consolePrint(line);
+    }
+    snprintf(line, sizeof(line), "Port ChainCounter: %u, Port NMEA2000: %u, Port Tracker: %u",
+             static_cast<unsigned>(settings.chainPort), static_cast<unsigned>(settings.n2kPort),
+             static_cast<unsigned>(settings.gatewayPort));
     consolePrint(line);
     // Firmware des WLAN-Chips (RTL8720DN). Zuletzt, falls die Abfrage haengt.
     static char rtlVersion[16] = "";
@@ -1564,11 +1636,9 @@ void handleConsoleLine(char* text) {
             consolePrint("  ssid=<name>  WLAN-SSID setzen (1-32 Zeichen), gespeichert, verbindet neu");
             consolePrint("  pass=<pw>    WLAN-Passwort setzen (leer oder 8-64 Zeichen), gespeichert, verbindet neu");
             consolePrint("Nach ssid= oder pass= meldet das Display, ob die Verbindung zustande kommt.");
-            consolePrint("  cerbo=<ip>   Adresse des Cerbo GX (Modbus TCP, Port 502)");
-            consolePrint("  motor=<n>    Motorsignal: 0 = aus, sonst Geraete-ID des Digitaleingangs");
-            consolePrint("               (Cerbo: Integrationen > Modbus TCP > Verfuegbare Dienste)");
+            consolePrint("  motor=ein / motor=aus  Motorsignal vom Tracker benutzen (Abgasalarm)");
+            consolePrint("  gwport=<n>   Port, auf dem der Tracker den Motorstatus sendet (Standard 1459)");
             consolePrint("  log=ein / log=aus Protokoll an der Konsole ein/aus (Fehlersuche, nach Neustart aus)");
-            consolePrint("  tcptest=<ip>[:port] Verbindung testen (Fehlersuche, Standard Port 502)");
             consolePrint("  udp=aus / udp=ein UDP-Empfang anhalten (Fehlersuche)");
             break;
         case ConsoleCommand::Status:
@@ -1591,55 +1661,45 @@ void handleConsoleLine(char* text) {
             consolePrintNow("OK: Passwort gespeichert.");
             reconnectFromConsole();
             break;
-        case ConsoleCommand::CerboHost:
-            if (!validCerboHost(arg)) { consolePrint("FEHLER: Adresse muss 1-39 Zeichen ohne Leerzeichen haben"); break; }
-            consolePrintNow("Adresse des Cerbo wird gespeichert ...");
-            snprintf(settings.cerboHost, sizeof(settings.cerboHost), "%s", arg);
-            saveSettings();
-            cerbo::reset();
-            consolePrint("OK: Adresse gespeichert.");
-            break;
-        case ConsoleCommand::Portal:
-        case ConsoleCommand::MqttPassword:
-            consolePrint("Nicht mehr noetig: das Motorsignal kommt jetzt per Modbus TCP (help).");
+        case ConsoleCommand::Obsolete:
+            consolePrint("Nicht mehr noetig: der Tracker fragt den Cerbo ab und sendet den Motorstatus (help).");
             break;
         case ConsoleCommand::EngineInput: {
             uint8_t in;
-            if (!parseEngineInput(arg, in)) { consolePrint("FEHLER: motor=0 (aus) oder motor=<Geraete-ID 1-247>"); break; }
+            if (!parseEngineInput(arg, in)) { consolePrint("FEHLER: motor=ein oder motor=aus"); break; }
             consolePrintNow("Motorsignal wird gespeichert ...");
             settings.engineInput = in;
             testEngineInput = in;
             saveSettings();
-            cerbo::reset();
-            if (in) snprintf(line, sizeof(line), "OK: Motorsignal von Geraete-ID %u, Verbindung in wenigen Sekunden (status).", in);
+            if (in) snprintf(line, sizeof(line), "OK: Motorsignal ein, vom Tracker auf Port %u (status).", settings.gatewayPort);
             else snprintf(line, sizeof(line), "OK: Motorsignal aus.");
             consolePrint(line);
             break;
         }
-        case ConsoleCommand::TcpTest:
-        case ConsoleCommand::TcpTestClassic: {
-            char host[40];
+        case ConsoleCommand::GatewayPort: {
             uint16_t port;
-            if (!parseHostPort(arg, host, sizeof(host), port, MODBUS_TCP_PORT)) {
-                consolePrint("FEHLER: tcptest=<ip>[:port], z. B. tcptest=192.168.5.12:502");
+            if (!parsePort(arg, port)) { consolePrint("FEHLER: gwport=1 bis 65535"); break; }
+            if (port == settings.chainPort || port == settings.n2kPort) {
+                consolePrint("FEHLER: diesen Port verwendet schon eine andere Verbindung");
                 break;
             }
-            cerbo::testTcp(host, port, logLine);
+            settings.gatewayPort = port;
+            saveSettings();
+            engineSignal.forget();
+            trackerKnown = false;
+            if (udpOpen) openUdp();
+            snprintf(line, sizeof(line), "OK: Port Tracker %u.", port);
+            consolePrint(line);
             break;
         }
         case ConsoleCommand::Udp:
             udpBlocked = arg[0] == '0';
-            if (udpBlocked && udpOpen) {
-                chainUdp.stop();
-                n2kUdp.stop();
-                udpOpen = false;
-            }
+            if (udpBlocked && udpOpen) closeUdp();
             consolePrint(udpBlocked ? "OK: UDP-Empfang aus (bis udp=ein oder Neustart)." : "OK: UDP-Empfang ein.");
             break;
         case ConsoleCommand::Log:
             logOn = arg[0] == '1';
-            cerbo::setLogger(logOn ? logLine : nullptr);
-            consolePrint(logOn ? "OK: Protokoll ein. Jede Sekunde ein Lebenszeichen, dazu jeder Schritt der Cerbo-Verbindung." : "OK: Protokoll aus.");
+            consolePrint(logOn ? "OK: Protokoll ein. Jede Sekunde ein Lebenszeichen mit dem Motorsignal." : "OK: Protokoll aus.");
             break;
         case ConsoleCommand::Unknown:
             snprintf(line, sizeof(line), "FEHLER: unbekannter Befehl '%.60s' (help)", arg);
@@ -1696,10 +1756,10 @@ void appLoop() {
     if (logOn && now - lastHeartbeat >= 1000) {
         lastHeartbeat = now;
         char st[64];
-        cerbo::status(st, sizeof(st));
+        engineStatus(st, sizeof(st), now);
         static const char* const screenNames[] = {"Haupt", "Menue", "Einstellung", "Info"};
-        applog("lebt, WLAN %s, %s, Motorsignal %u: %s", wifiConnected ? "ja" : "nein",
-               screenNames[static_cast<int>(screen)], settings.engineInput, st);
+        applog("lebt, WLAN %s, %s, Motorsignal %s: %s", wifiConnected ? "ja" : "nein",
+               screenNames[static_cast<int>(screen)], settings.engineInput ? "ein" : "aus", st);
     }
     sectionBegin(); serviceConsole(); sectionEnd("Konsole");
     sectionBegin(); serviceWifi(now); sectionEnd("WLAN");
@@ -1714,15 +1774,8 @@ void appLoop() {
         lastKeyAt = now;
     }
     chain.onTick(now);
-    // Verbindungsaufbau zum Cerbo blockiert einige Sekunden: nur auf der
-    // Hauptseite und wenn seit 10 s keine Taste gedrueckt wurde
-    bool idle = screen == UiScreen::Main && now - lastKeyAt >= 10000;
-    sectionBegin();
-    cerbo::service({settings.engineInput, settings.cerboHost},
-                   wifiConnected, idle, now);
-    sectionEnd("Cerbo");
     engineGate.setEnabled(settings.engineInput != 0, now);
-    engineGate.onState(settings.engineInput ? cerbo::engineState() : EngineState::Unknown, now);
+    engineGate.onState(settings.engineInput ? engineSignal.state(now) : EngineState::Unknown, now);
     exhaust.update(now, settings.alarmLimit, engineGate.monitorAllowed(exhaust.celsius(), now));
     if (pages.onAlarm(exhaust.alarmActive()) && screen == UiScreen::Main) {
         fullRedraw = true;

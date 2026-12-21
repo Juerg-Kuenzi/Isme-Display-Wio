@@ -166,7 +166,7 @@ void formatFactor(char* out, size_t size, long tenThousandths);  // 4000 -> 0.4
 //
 // Ein nasser Auspuff heizt sich nach dem Abstellen auf die Motorraumtemperatur
 // (~64 C) auf und wuerde den Abgasalarm ausloesen. Mit dem Signal "Motor laeuft"
-// (Cerbo-Digitaleingang ueber Zuendung) gilt:
+// (Cerbo-Digitaleingang ueber Zuendung, verteilt vom Tracker) gilt:
 //   unbekannt (aus, keine Verbindung, keine Meldung): Ueberwachung wie bisher
 //   Motor aus: kein Abgasalarm
 //   nach dem Start: Schonfrist GRACE_MS. Alarm nur, wenn die Temperatur ueber
@@ -265,7 +265,9 @@ int raymarineLevel(uint8_t percent);
 const size_t SSID_MAX = 32;
 const size_t PASSWORD_MIN = 8, PASSWORD_MAX = 64;
 
-enum class ConsoleCommand { Empty, Help, Status, Ssid, Password, CerboHost, Portal, MqttPassword, EngineInput, Log, TcpTest, TcpTestClassic, Udp, Unknown };
+// Obsolete: Befehle fuer den frueheren direkten Zugang zum Cerbo (cerbo=, portal=,
+// mqttpass=, tcptest=); das Display meldet, dass sie nicht mehr noetig sind.
+enum class ConsoleCommand { Empty, Help, Status, Ssid, Password, Obsolete, EngineInput, GatewayPort, Log, Udp, Unknown };
 
 // Wertet eine Zeile der USB-Konsole aus. Leerzeichen am Rand werden entfernt
 // (die Zeile wird dabei veraendert). arg zeigt bei Ssid/Password auf den Wert
@@ -292,33 +294,42 @@ private:
 bool validSsid(const char* s);       // 1 bis 32 Zeichen
 bool validPassword(const char* s);   // leer (offenes Netz) oder 8 bis 64 Zeichen
 
-// Zugang zum Cerbo GX (MQTT, Profil "Secured": Port 8883, TLS, Passwort)
+// Laenge der frueheren Cerbo-Felder in den gespeicherten Einstellungen (nur noch
+// fuer deren Aufbau; bis 2.0.x fragte das Display den Cerbo selbst ab)
 const size_t CERBO_HOST_MAX = 39, PORTAL_ID_MAX = 15, MQTT_PASSWORD_MAX = 64;
-bool validCerboHost(const char* s);      // 1-39 Zeichen ohne Leerzeichen, z. B. 192.168.5.20
-bool validPortalId(const char* s);       // 1-15 Buchstaben/Ziffern, z. B. c0619ab68636
-bool validMqttPassword(const char* s);   // 1-64 Zeichen
-bool parseEngineInput(const char* s, uint8_t& input);   // "0" (aus) bis "247" (Modbus Unit-ID)
 
-// Modbus TCP: Holding-Register lesen (Funktion 3). Anfrage immer 12 Bytes.
-const uint16_t MODBUS_TCP_PORT = 502;
-const uint16_t MODBUS_REG_DIGITALINPUT_STATE = 3422;   // com.victronenergy.digitalinput /State
-void modbusReadRequest(uint8_t out[12], uint16_t transaction, uint8_t unit, uint16_t reg, uint16_t count);
-// Antwort auf eine Anfrage mit count = 1 auswerten.
-enum class ModbusResult : uint8_t { Incomplete, Value, Exception, Invalid };
-// Liest aus buf (len Bytes). consumed = Laenge der Antwort, sobald vollstaendig.
-// Value: value gesetzt; Exception: exceptionCode gesetzt (z. B. 0x0B = Geraet fehlt).
-ModbusResult parseModbusReadResponse(const uint8_t* buf, size_t len, uint16_t transaction, uint8_t unit,
-                                     uint16_t& value, uint8_t& exceptionCode, size_t& consumed);
+bool parseEngineInput(const char* s, uint8_t& on);   // "1"/"ein" -> 1, "0"/"aus" -> 0
+bool parsePort(const char* s, uint16_t& port);       // "1" bis "65535"
 
-// /State eines Digitaleingangs (Victron) -> Motorzustand. Je nach Typ des Eingangs:
-// 0/1 low/high (Generic I/O), 2/3 aus/ein (Bilgepumpe), 4/5 nein/ja,
-// 10/11 laeuft/gestoppt (Generator). Alarmtypen (Tuer, Rauch ...) -> Unknown.
-EngineState engineFromDigitalInputState(long state);
-// "192.168.5.12:8883" oder "192.168.5.12" (dann defaultPort); host max. hostSize-1 Zeichen
-bool parseHostPort(const char* s, char* host, size_t hostSize, uint16_t& port, uint16_t defaultPort);
+// ---------- Motorsignal vom Tracker (Cerbo-Gateway) ----------
+//
+// Der Tracker fragt den Digitaleingang "Motor" des Cerbo GX ab und sendet den
+// Zustand als PGN 127501 (Binary Switch Bank Status) im YD-RAW-Format per UDP,
+// Port 1459: sofort bei einer Aenderung, sonst alle 2 s. Bank 0, Kanal 1 = Motor.
+// Kanalwert 0 = aus, 1 = laeuft, 2 = Fehler (Eingang im Cerbo fehlt oder Typ
+// passt nicht), 3 = nicht verfuegbar (Cerbo nicht erreichbar).
+const uint32_t PGN_BINARY_SWITCH_BANK = 127501;
+const uint8_t ENGINE_BANK = 0, ENGINE_CHANNEL = 1;
 
-// Wert aus einer Victron-MQTT-Nachricht {"value": 1}. Liefert false bei leerer
-// Nachricht (Geraet weg) oder {"value": null}.
-bool parseVictronInt(const char* payload, size_t length, long& value);
+// Kanal 1-28 einer Bank aus PGN 127501. false, wenn es eine andere Bank ist.
+bool decodeSwitchBank(const uint8_t* data, size_t len, uint8_t bank, uint8_t channel, uint8_t& value);
+
+enum class EngineReason : uint8_t { Ok, NoMessage, Stale, CerboError, CerboUnavailable };
+
+// Letzte Meldung des Trackers. Kanalwert 2 oder 3 und 6 s ohne Meldung gelten
+// als unbekannt; die Abgasueberwachung laeuft dann wie ohne Motorsignal.
+class EngineSignal {
+public:
+    static const uint32_t STALE_AFTER_MS = 6000;
+    void onValue(uint8_t value, uint32_t now);
+    EngineState state(uint32_t now) const;
+    EngineReason reason(uint32_t now) const;
+    uint32_t secondsSinceData(uint32_t now) const { return (now - at_) / 1000; }
+    void forget() { has_ = false; }
+private:
+    bool has_ = false;
+    uint8_t value_ = 3;
+    uint32_t at_ = 0;
+};
 
 }  // namespace isme
